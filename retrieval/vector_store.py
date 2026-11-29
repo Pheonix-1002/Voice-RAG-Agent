@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from functools import lru_cache
@@ -19,6 +20,7 @@ def get_qdrant_client() -> QdrantClient:
 def ensure_collection() -> None:
     client = get_qdrant_client()
     name = settings.collection_name
+
     if not client.collection_exists(name):
         client.create_collection(
             collection_name=name,
@@ -33,11 +35,13 @@ def upsert_chunks(
     chunks: list[dict],
     vectors: list[list[float]],
 ) -> int:
+
     if len(chunks) != len(vectors):
         raise ValueError("Each chunk must have exactly one embedding.")
 
     ensure_collection()
     points = []
+
     for chunk, vector in zip(chunks, vectors):
         points.append(
             models.PointStruct(
@@ -57,20 +61,43 @@ def upsert_chunks(
             points=points,
             wait=True,
         )
+
     return len(points)
 
 
-def query_chunks(vector: list[float], limit: int) -> list[dict]:
+def query_chunks(
+    vector: list[float],
+    limit: int,
+    selected_documents: list[str] | None = None,
+) -> list[dict]:
+
     ensure_collection()
+
+    query_filter = None
+
+    if selected_documents:
+        query_filter = models.Filter(
+            must=[
+                models.FieldCondition(
+                    key="source",
+                    match=models.MatchAny(any=selected_documents),
+                )
+            ]
+        )
+
     response = get_qdrant_client().query_points(
         collection_name=settings.collection_name,
         query=vector,
+        query_filter=query_filter,
         limit=limit,
         with_payload=True,
     )
+
     results = []
+
     for point in response.points:
         payload = point.payload or {}
+
         results.append(
             {
                 "text": payload.get("text", ""),
@@ -79,4 +106,26 @@ def query_chunks(vector: list[float], limit: int) -> list[dict]:
                 "score": point.score,
             }
         )
+
     return results
+
+
+def delete_document(source: str) -> None:
+    """Delete all indexed chunks belonging to a PDF."""
+
+    ensure_collection()
+
+    get_qdrant_client().delete(
+        collection_name=settings.collection_name,
+        points_selector=models.FilterSelector(
+            filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="source",
+                        match=models.MatchValue(value=source),
+                    )
+                ]
+            )
+        ),
+        wait=True,
+    )

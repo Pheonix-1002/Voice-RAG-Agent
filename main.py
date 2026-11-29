@@ -9,6 +9,7 @@ from config import settings
 from generation.rag_pipeline import answer_question
 from ingestion.pdf_loader import extract_pdf_pages
 from retrieval.indexer import index_documents
+from retrieval.vector_store import delete_document
 from voice.gemini_tts import generate_speech
 from voice.stt import transcribe_audio
 
@@ -41,9 +42,12 @@ if "messages" not in st.session_state:
 if "indexed_files" not in st.session_state:
     st.session_state.indexed_files = []
 
+if "selected_documents" not in st.session_state:
+    st.session_state.selected_documents = []
+
 
 # --------------------------------------------------
-# Sidebar: PDF knowledge base
+# Sidebar: Knowledge base management
 # --------------------------------------------------
 
 with st.sidebar:
@@ -51,8 +55,8 @@ with st.sidebar:
     st.header("Knowledge Base")
 
     st.caption(
-        "Upload PDFs to ask questions about their contents. "
-        "You can also chat without uploading any documents."
+        "Upload PDFs to build your knowledge base. "
+        "You can also chat without selecting any documents."
     )
 
     uploaded_pdfs = st.file_uploader(
@@ -74,7 +78,6 @@ with st.sidebar:
         else:
 
             all_chunks = []
-
             upload_dir = Path("data/uploads")
             upload_dir.mkdir(parents=True, exist_ok=True)
 
@@ -108,7 +111,10 @@ with st.sidebar:
                         st.session_state.indexed_files = list(
                             dict.fromkeys(
                                 st.session_state.indexed_files
-                                + [item.name for item in uploaded_pdfs]
+                                + [
+                                    Path(item.name).name
+                                    for item in uploaded_pdfs
+                                ]
                             )
                         )
 
@@ -126,16 +132,68 @@ with st.sidebar:
 
                 st.error(f"Document indexing failed: {exc}")
 
-    if st.session_state.indexed_files:
-
-        st.divider()
-        st.subheader("Indexed documents")
-
-        for name in st.session_state.indexed_files:
-            st.write(f"📄 {name}")
+    # --------------------------------------------------
+    # Indexed documents and removal
+    # --------------------------------------------------
 
     st.divider()
+    st.subheader("Indexed documents")
 
+    if st.session_state.indexed_files:
+
+        for name in list(st.session_state.indexed_files):
+
+            col1, col2 = st.columns([3, 1])
+
+            with col1:
+                st.caption(f"📄 {name}")
+
+            with col2:
+
+                if st.button(
+                    "Remove",
+                    key=f"remove_{name}",
+                    help=f"Remove {name} from the knowledge base",
+                ):
+
+                    try:
+
+                        with st.spinner(f"Removing {name}..."):
+
+                            # Delete indexed chunks from Qdrant.
+                            delete_document(name)
+
+                            # Delete uploaded PDF from local storage.
+                            file_path = Path("data/uploads") / name
+
+                            if file_path.exists():
+                                file_path.unlink()
+
+                            # Update session state.
+                            st.session_state.indexed_files.remove(name)
+
+                            st.session_state.selected_documents = [
+                                doc
+                                for doc in st.session_state.selected_documents
+                                if doc != name
+                            ]
+
+                        st.success(f"{name} removed successfully.")
+                        st.rerun()
+
+                    except Exception as exc:
+
+                        st.error(f"Could not remove document: {exc}")
+
+    else:
+
+        st.info("No documents indexed yet.")
+
+    # --------------------------------------------------
+    # Model configuration
+    # --------------------------------------------------
+
+    st.divider()
     st.subheader("Model configuration")
 
     st.caption(f"LLM: {settings.llm_model}")
@@ -144,7 +202,10 @@ with st.sidebar:
 
     st.divider()
 
-    if st.button("🗑️ Clear conversation", use_container_width=True):
+    if st.button(
+        "🗑️ Clear conversation",
+        use_container_width=True,
+    ):
 
         st.session_state.messages = []
         st.rerun()
@@ -186,6 +247,43 @@ for message in st.session_state.messages:
 
 
 # --------------------------------------------------
+# Optional document selection
+# --------------------------------------------------
+
+st.subheader("Document context")
+
+if st.session_state.indexed_files:
+
+    selected_documents = st.multiselect(
+        "Choose PDFs for your next question",
+        options=st.session_state.indexed_files,
+        key="selected_documents",
+        placeholder="No selection — use normal AI chat",
+        help=(
+            "Select one or more PDFs to retrieve information from them. "
+            "Leave empty to chat with Gemini without PDF context."
+        ),
+    )
+
+    if selected_documents:
+        st.caption(
+            f"Using {len(selected_documents)} selected document(s)."
+        )
+    else:
+        st.caption(
+            "No documents selected. Gemini will answer normally."
+        )
+
+else:
+
+    st.caption(
+        "No indexed PDFs available. You can still use normal AI chat."
+    )
+
+    selected_documents = []
+
+
+# --------------------------------------------------
 # Chat input: Text + microphone
 # --------------------------------------------------
 
@@ -207,6 +305,7 @@ if chat_input is not None:
 
     # Text input
     if chat_input.text and chat_input.text.strip():
+
         user_question = chat_input.text.strip()
 
     # Voice input
@@ -230,7 +329,7 @@ if chat_input is not None:
 
     if user_question:
 
-        # Save user message
+        # Save user message.
         st.session_state.messages.append(
             {
                 "role": "user",
@@ -238,7 +337,7 @@ if chat_input is not None:
             }
         )
 
-        # Prepare conversation history before current question
+        # Prepare conversation history.
         history = [
             {
                 "role": message["role"],
@@ -247,7 +346,7 @@ if chat_input is not None:
             for message in st.session_state.messages[:-1]
         ]
 
-        # Generate answer
+        # Generate answer.
         try:
 
             with st.spinner("Thinking..."):
@@ -255,6 +354,7 @@ if chat_input is not None:
                 result = answer_question(
                     question=user_question,
                     history=history,
+                    selected_documents=selected_documents,
                 )
 
             answer = result["answer"]
@@ -265,7 +365,7 @@ if chat_input is not None:
             st.error(f"Answer generation failed: {exc}")
             st.stop()
 
-        # Generate speech automatically
+        # Generate speech automatically.
         audio_bytes = None
         tts_error = None
 
@@ -279,16 +379,15 @@ if chat_input is not None:
 
             tts_error = str(exc)
 
-        # Save assistant message
+        # Save assistant message.
         st.session_state.messages.append(
             {
                 "role": "assistant",
                 "content": answer,
                 "sources": sources,
                 "audio": audio_bytes,
+                "tts_error": tts_error,
             }
         )
 
-        # Display the new messages
         st.rerun()
-

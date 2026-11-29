@@ -9,24 +9,27 @@ from config import settings
 def answer_question(
     question: str,
     history: list[dict] | None = None,
+    selected_documents: list[str] | None = None,
 ) -> dict:
 
-    # Search for relevant document passages.
-    matches = search_documents(
-        question,
-        limit=settings.top_k,
-    )
+    matches = []
+
+    # Search PDFs only when the user explicitly selects documents.
+    if selected_documents:
+        matches = search_documents(
+            query=question,
+            limit=settings.top_k,
+            selected_documents=selected_documents,
+        )
 
     context_parts = []
     sources = []
     used_chars = 0
 
     for item in matches:
-        text = item["text"]
-
         block = (
             f"[Source: {item['source']}, page {item['page']}]\n"
-            f"{text}"
+            f"{item['text']}"
         )
 
         if used_chars + len(block) > settings.max_context_chars:
@@ -38,7 +41,6 @@ def answer_question(
 
     context = "\n\n---\n\n".join(context_parts)
 
-    # Generate a response even when no documents are available.
     answer = generate_answer(
         question=question,
         context=context,
