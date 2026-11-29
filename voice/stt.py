@@ -1,27 +1,42 @@
+
 from __future__ import annotations
 
-from pathlib import Path
+from google import genai
+from google.genai import types
 
-from config import settings
+from config import require_gemini_key, settings
 
 
-def transcribe_audio(audio_path: str | Path) -> str:
-    if not settings.enable_local_stt:
+def transcribe_audio_bytes(
+    audio_bytes: bytes,
+    mime_type: str = "audio/wav",
+) -> str:
+    """Transcribe microphone audio using Gemini."""
+
+    if not audio_bytes:
+        raise ValueError("No audio was received.")
+
+    client = genai.Client(
+        api_key=require_gemini_key()
+    )
+
+    response = client.models.generate_content(
+        model=settings.llm_model,
+        contents=[
+            "Transcribe the spoken audio accurately. "
+            "Return only the transcription, without explanations.",
+            types.Part.from_bytes(
+                data=audio_bytes,
+                mime_type=mime_type,
+            ),
+        ],
+    )
+
+    transcript = response.text
+
+    if not transcript or not transcript.strip():
         raise RuntimeError(
-            "Local STT is disabled. Set ENABLE_LOCAL_STT=true in .env."
+            "Gemini could not detect any speech."
         )
 
-    try:
-        from faster_whisper import WhisperModel
-    except ImportError as exc:
-        raise RuntimeError(
-            "Install optional STT dependency: pip install faster-whisper"
-        ) from exc
-
-    model = WhisperModel(settings.whisper_model, device="auto", compute_type="int8")
-    segments, _info = model.transcribe(str(audio_path), vad_filter=True)
-    transcript = " ".join(segment.text.strip() for segment in segments).strip()
-
-    if not transcript:
-        raise RuntimeError("No speech was detected in the audio.")
-    return transcript
+    return transcript.strip()
