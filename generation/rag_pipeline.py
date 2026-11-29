@@ -1,17 +1,14 @@
-
 from __future__ import annotations
 
-from generation.llm import generate_answer
+from generation.llm import generate_answer, generate_answer_stream
 from retrieval.search import search_documents
 from config import settings
 
 
-def answer_question(
+def _retrieve_context(
     question: str,
-    history: list[dict] | None = None,
     selected_documents: list[str] | None = None,
-) -> dict:
-
+) -> tuple[str, list[dict]]:
     matches = []
 
     # Search PDFs only when the user explicitly selects documents.
@@ -28,7 +25,7 @@ def answer_question(
 
     for item in matches:
         block = (
-            f"[Source: {item['source']}, page {item['page']}]\n"
+            f"[Source: {item['source']}, page {item['page']}]\\n"
             f"{item['text']}"
         )
 
@@ -39,7 +36,16 @@ def answer_question(
         sources.append(item)
         used_chars += len(block)
 
-    context = "\n\n---\n\n".join(context_parts)
+    return "\\n\\n---\\n\\n".join(context_parts), sources
+
+
+def answer_question(
+    question: str,
+    history: list[dict] | None = None,
+    selected_documents: list[str] | None = None,
+) -> dict:
+    """Non-streaming version retained for compatibility."""
+    context, sources = _retrieve_context(question, selected_documents)
 
     answer = generate_answer(
         question=question,
@@ -47,7 +53,21 @@ def answer_question(
         history=history,
     )
 
-    return {
-        "answer": answer,
-        "sources": sources,
-    }
+    return {"answer": answer, "sources": sources}
+
+
+def answer_question_stream(
+    question: str,
+    history: list[dict] | None = None,
+    selected_documents: list[str] | None = None,
+) -> dict:
+    """Return a Gemini text stream and the PDF sources used for context."""
+    context, sources = _retrieve_context(question, selected_documents)
+
+    answer_stream = generate_answer_stream(
+        question=question,
+        context=context,
+        history=history,
+    )
+
+    return {"answer_stream": answer_stream, "sources": sources}

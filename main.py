@@ -214,6 +214,36 @@ with st.sidebar:
         st.info("No documents indexed yet.")
 
     # --------------------------------------------------
+    # Select documents for retrieval
+    # --------------------------------------------------
+
+    st.divider()
+    st.subheader("Document retrieval")
+
+    if st.session_state.indexed_files:
+        selected_documents = st.multiselect(
+            "Choose PDFs for your questions",
+            options=st.session_state.indexed_files,
+            key="selected_documents",
+            placeholder="No selection — use normal AI chat",
+            help=(
+                "Select one or more PDFs to retrieve information from them. "
+                "Leave empty to chat with Gemini without PDF context."
+            ),
+        )
+
+        if selected_documents:
+            st.caption(
+                f"Retrieval enabled for {len(selected_documents)} document(s)."
+            )
+        else:
+            st.caption("No documents selected. Gemini will answer normally.")
+    else:
+        st.session_state.selected_documents = []
+        selected_documents = []
+        st.caption("No indexed PDFs available. You can still use normal AI chat.")
+
+    # --------------------------------------------------
     # Model configuration
     # --------------------------------------------------
 
@@ -268,43 +298,6 @@ for message in st.session_state.messages:
                     audio_bytes,
                     format="audio/wav",
                 )
-
-
-# --------------------------------------------------
-# Optional document selection
-# --------------------------------------------------
-
-st.subheader("Document context")
-
-if st.session_state.indexed_files:
-
-    selected_documents = st.multiselect(
-        "Choose PDFs for your next question",
-        options=st.session_state.indexed_files,
-        key="selected_documents",
-        placeholder="No selection — use normal AI chat",
-        help=(
-            "Select one or more PDFs to retrieve information from them. "
-            "Leave empty to chat with Gemini without PDF context."
-        ),
-    )
-
-    if selected_documents:
-        st.caption(
-            f"Using {len(selected_documents)} selected document(s)."
-        )
-    else:
-        st.caption(
-            "No documents selected. Gemini will answer normally."
-        )
-
-else:
-
-    st.caption(
-        "No indexed PDFs available. You can still use normal AI chat."
-    )
-
-    selected_documents = []
 
 
 # --------------------------------------------------

@@ -1,5 +1,6 @@
-
 from __future__ import annotations
+
+from collections.abc import Iterator
 
 from google import genai
 from google.genai import types
@@ -8,20 +9,14 @@ from config import require_gemini_key, settings
 
 
 def get_client() -> genai.Client:
-    return genai.Client(
-        api_key=require_gemini_key()
-    )
+    return genai.Client(api_key=require_gemini_key())
 
 
-def generate_answer(
+def _build_prompt(
     question: str,
     context: str = "",
     history: list[dict] | None = None,
-) -> str:
-    client = get_client()
-
-    history = history or []
-
+) -> tuple[str, str]:
     system_instruction = (
         "You are a helpful, conversational AI assistant. "
         "Give accurate, clear, and useful answers. "
@@ -36,11 +31,9 @@ def generate_answer(
     )
 
     conversation = []
-
-    for message in history[-10:]:
+    for message in (history or [])[-10:]:
         role = message.get("role", "")
         content = message.get("content", "")
-
         if role in ("user", "assistant") and content:
             label = "User" if role == "user" else "Assistant"
             conversation.append(f"{label}: {content}")
@@ -50,7 +43,6 @@ def generate_answer(
         if conversation
         else "No previous conversation."
     )
-
     context_text = (
         context.strip()
         if context and context.strip()
@@ -75,20 +67,64 @@ INSTRUCTIONS:
 4. Do not pretend that general knowledge came from uploaded PDFs.
 5. Give a natural, helpful, conversational response.
 """
+    return system_instruction, user_prompt
+
+
+def _generation_config(system_instruction: str) -> types.GenerateContentConfig:
+    return types.GenerateContentConfig(
+        system_instruction=system_instruction,
+        temperature=settings.temperature,
+        max_output_tokens=settings.max_tokens,
+    )
+
+
+def generate_answer(
+    question: str,
+    context: str = "",
+    history: list[dict] | None = None,
+) -> str:
+    client = get_client()
+    system_instruction, user_prompt = _build_prompt(
+        question=question,
+        context=context,
+        history=history,
+    )
 
     response = client.models.generate_content(
         model=settings.llm_model,
         contents=user_prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            temperature=settings.temperature,
-            max_output_tokens=settings.max_tokens,
-        ),
+        config=_generation_config(system_instruction),
     )
 
     answer = response.text
-
     if not answer or not answer.strip():
         raise RuntimeError("Gemini returned an empty response.")
-
     return answer.strip()
+
+
+def generate_answer_stream(
+    question: str,
+    context: str = "",
+    history: list[dict] | None = None,
+) -> Iterator[str]:
+    """Yield text chunks as Gemini generates the answer."""
+    client = get_client()
+    system_instruction, user_prompt = _build_prompt(
+        question=question,
+        context=context,
+        history=history,
+    )
+
+    received_text = False
+    for chunk in client.models.generate_content_stream(
+        model=settings.llm_model,
+        contents=user_prompt,
+        config=_generation_config(system_instruction),
+    ):
+        text = chunk.text
+        if text:
+            received_text = True
+            yield text
+
+    if not received_text:
+        raise RuntimeError("Gemini returned an empty response.")
