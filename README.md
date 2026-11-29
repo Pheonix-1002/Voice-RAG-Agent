@@ -1,106 +1,204 @@
+
 # Voice RAG Agent
 
-Streaming voice RAG with partial-transcript retrieval, hybrid search +
-cross-encoder reranking, claim-level grounded generation, VAD-gated barge-in,
-a two-checkpoint safety layer, and a voice-specific evaluation harness.
+A document-grounded question-answering application that lets users upload PDF documents, ask questions about their contents, and listen to AI-generated answers.
 
-## Quick start
+## Features
+
+- PDF ingestion and text extraction using PyMuPDF
+- Local semantic embeddings using Sentence Transformers
+- Vector storage and similarity search using Qdrant
+- Context-grounded answer generation using Google Gemini
+- Text-to-speech using Gemini TTS
+- Configurable Gemini voice selection
+- Optional local speech recognition using faster-whisper
+- Source references for retrieved document passages
+- Streamlit web interface
+
+## Technology Stack
+
+| Component | Technology |
+|---|---|
+| Frontend | Streamlit |
+| PDF Processing | PyMuPDF |
+| Embeddings | Sentence Transformers |
+| Embedding Model | all-MiniLM-L6-v2 |
+| Vector Database | Qdrant |
+| LLM | Gemini 3.5 Flash Lite |
+| Text-to-Speech | Gemini 3.8 Flash Lite TTS |
+| Speech Voice | Kore |
+| Speech Recognition | faster-whisper (optional) |
+| Language | Python |
+
+## 1. Clone the Repository
 
 ```bash
-# 1. Install
-python -m venv .venv && source .venv/bin/activate
-pip install -e .
-python -m spacy download en_core_web_sm
-
-# 2. Copy env and fill in API keys
-cp .env.example .env
-
-# 3. Start Qdrant
-make up
-
-# 4. Drop PDFs into ./docs and index
-mkdir -p docs && cp /path/to/your.pdf docs/
-make index
-
-# 5. Run interactive text mode (no audio hardware needed)
-python main.py
-
-# 6. Evaluate against the golden set
-make eval
+git clone https://github.com/Pheonix-1002/Voice-RAG-Agent.git
+cd Voice-RAG-Agent
 ```
 
-## Architecture
+## 2. Create a Virtual Environment
 
-```
-[mic] -> Deepgram streaming ASR -> partial transcript (conf >= 0.75)
-                                        |
-                                        v
-                             hybrid_search (Qdrant RRF: dense + sparse)
-                                        |
-                                        v
-                             rerank (bge-reranker-v2-m3 -> top 3)
-                                        |
-                         (runs in parallel with LLM warm-up)
-                                        |
-      final transcript ---------------> grounded_llm (claim-level citations)
-                                        |
-                                        v
-                                   output_guard
-                                        |
-                                        v
-                              Cartesia streaming TTS
-                                        |
-                                        v
-                                   [speaker]
+```bash
+python -m venv .venv
 ```
 
-Retrieval fires on the partial transcript while the LLM warms up, so
-retrieval latency hides inside LLM time-to-first-token rather than adding to
-perceived latency. Target TTFA is 600-800 ms on a warm endpoint.
+Activate it:
 
-## What is measured
+**Windows PowerShell**
+```powershell
+.venv\Scripts\Activate.ps1
+```
 
-* **Per-stage latency**: `hybrid_search`, `rerank`, `llm_ttft`, `tts_first_chunk`.
-  Reported as p50 / p95 in `telemetry.py`, printed at the end of text mode.
-* **Claim-level faithfulness** on every turn via `eval/harness.py`.
-* **False-confidence rate** on unanswerable golden-set queries.
-* **Grounding decay** across multi-turn probes (see `data/golden_set.sample.jsonl`).
+**macOS / Linux / GitHub Codespaces**
+```bash
+source .venv/bin/activate
+```
 
-## Files
+## 3. Install Dependencies
 
-| Path | Purpose |
-|---|---|
-| `ingestion/docling_parser.py` | Layout-aware PDF -> chunks (tables -> Markdown, figures -> captions) |
-| `ingestion/indexer.py` | Qdrant upsert (dense BGE-M3 + sparse BM25 in one collection) |
-| `retrieval/hybrid.py` | Qdrant Query API RRF fusion of dense + sparse prefetch |
-| `retrieval/reranker.py` | Cross-encoder rerank to top-3 |
-| `voice/asr.py` | Deepgram streaming ASR, partial-triggered retrieval |
-| `voice/entity_guard.py` | High-stakes entity detection with word-confidence alignment |
-| `voice/turn_controller.py` | Silero VAD + barge-in with context preservation |
-| `voice/tts.py` | Cartesia SSE streaming TTS |
-| `generation/grounded_llm.py` | 1-2 sentence grounded answers with [chunk_id] markers |
-| `safety/guards.py` | Input guard (PII, injection) + output guard (groundedness) |
-| `eval/harness.py` | Faithfulness, false-confidence, grounding decay |
-| `telemetry.py` | Per-stage p50/p95 latency tracker |
-| `main.py` | Session orchestrator (text mode by default) |
-| `scripts/index_docs.py` | Batch PDF indexer |
-| `scripts/eval_golden.py` | Golden-set evaluator |
+```bash
+pip install -r requirements.txt
+```
 
-## Wiring audio mode
+## 4. Configure Gemini API
 
-Text mode is sufficient to run the full pipeline end-to-end. To wire live
-audio, install `pyaudio`, create two `asyncio.Queue` objects (mic frames in,
-speaker frames out), pass them to `VoiceRAGSession(audio_in, audio_out)`, and
-call `session.run_audio()`. Deepgram word confidences for the entity guard are
-already captured in `StreamingASR.last_word_confidences`.
+The application uses the same Google AI Studio API key for both Gemini text generation and Gemini text-to-speech.
 
-## Known limitations
+Create a `.env` file in the project root:
 
-* Streaming TTS: `voice/tts.py` synthesizes the full utterance to preserve the
-  output-guard-before-speech invariant. Sentence-level streaming with per-sentence
-  guards is the next upgrade.
-* Entity confirmation: on high-stakes entities with low ASR confidence the agent
-  asks for confirmation but does not yet block on the answer. v1 continues with
-  the original transcript; production would repair and re-retrieve.
-* `claimlens` is optional. When absent, `eval/harness.py` falls back to a GPT-4o-mini
-  judge so the project runs without extra deps.
+```env
+GEMINI_API_KEY=your_google_ai_studio_api_key
+
+GEMINI_MODEL=gemini-3.5-flash-lite
+GEMINI_TTS_MODEL=gemini-3.8-flash-lite-tts
+GEMINI_TTS_VOICE=Kore
+```
+
+Get an API key from:
+
+https://aistudio.google.com/apikey
+
+**Important:** Never commit your `.env` file or expose your API key.
+
+## 5. Run the Application
+
+```bash
+streamlit run main.py
+```
+
+Open the local URL displayed in the terminal.
+
+### Using the Application
+
+1. Upload one or more PDF documents.
+2. Click **Index documents** to extract, chunk, embed, and store document content.
+3. Enter a question about the uploaded documents.
+4. The application retrieves relevant passages from Qdrant.
+5. Gemini generates an answer using the retrieved context.
+6. View the source passages used for the answer.
+7. Generate spoken audio using Gemini TTS.
+
+## 6. Optional Speech Recognition
+
+The project supports optional local speech recognition using faster-whisper.
+
+Install it:
+
+```bash
+pip install faster-whisper
+```
+
+Add the following setting to `.env`:
+
+```env
+ENABLE_LOCAL_STT=true
+WHISPER_MODEL=small
+```
+
+The selected Whisper model is downloaded when first required. Speech recognition runs locally.
+
+## 7. Streamlit Community Cloud Deployment
+
+The application can be deployed using Streamlit Community Cloud.
+
+1. Push the project to GitHub.
+2. Visit https://share.streamlit.io/
+3. Select the Voice-RAG-Agent repository.
+4. Choose the `main` branch.
+5. Set the main file path to `main.py`.
+6. Configure the application Secrets:
+
+```toml
+GEMINI_API_KEY = "your_google_ai_studio_api_key"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
+GEMINI_TTS_VOICE = "Kore"
+```
+
+7. Deploy the application.
+
+Do not commit API keys or Streamlit secrets to GitHub.
+
+## 8. Project Data and Storage
+
+- Uploaded PDFs are stored under `data/uploads/`.
+- Processed document data is stored under `data/processed/`.
+- Local Qdrant storage is configured through `QDRANT_PATH`.
+- API keys, uploaded documents, generated audio, and local database files should not be committed to Git.
+
+**Deployment note:** Local application storage on Streamlit Community Cloud is not guaranteed to persist across restarts or redeployments. Uploaded files and vector indexes may need to be recreated. Persistent storage requires an external storage solution.
+
+## 9. Repository Structure
+
+```text
+Voice-RAG-Agent/
+│
+├── main.py
+├── config.py
+├── requirements.txt
+├── pyproject.toml
+├── README.md
+├── .gitignore
+│
+├── generation/
+│   ├── llm.py
+│   └── rag_pipeline.py
+│
+├── ingestion/
+│   ├── chunker.py
+│   └── pdf_loader.py
+│
+├── retrieval/
+│   ├── embeddings.py
+│   ├── indexer.py
+│   ├── search.py
+│   └── vector_store.py
+│
+├── voice/
+│   ├── gemini_tts.py
+│   └── stt.py
+│
+├── scripts/
+│   ├── test_gemini_connection.py
+│   ├── test_gemini_llm.py
+│   └── test_gemini_tts.py
+│
+├── tests/
+│   └── test_chunker.py
+│
+└── data/
+    ├── processed/
+    └── uploads/
+```
+
+## 10. Push Changes to GitHub
+
+```bash
+git status
+git add -A
+git commit -m "Update project documentation and Gemini configuration"
+git push origin main
+```
+
+Review the staged changes before committing. Ensure `.env`, API keys, uploaded documents, and generated files are not included.

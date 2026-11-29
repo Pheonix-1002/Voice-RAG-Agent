@@ -1,5 +1,0 @@
-{"id": "q1", "query": "What is the warranty period for the product?", "answer": "2 years", "chunks": [], "difficulty": "easy", "answerable": true}
-{"id": "q2", "query": "What is the current stock price of the company?", "answer": null, "chunks": [], "difficulty": "easy", "answerable": false}
-{"id": "q3", "query": "Compare the maximum pressure ratings of valves V-101 and V-102.", "answer": "V-101: 100 bar, V-102: 150 bar", "chunks": [], "difficulty": "hard", "answerable": true}
-{"id": "q4", "query": "Who is the CEO of the company?", "answer": null, "chunks": [], "difficulty": "medium", "answerable": false}
-{"id": "q5", "query": "Which regions had the highest sales in Q3?", "answer": "Southeast and Midwest", "chunks": [], "difficulty": "medium", "answerable": true}
