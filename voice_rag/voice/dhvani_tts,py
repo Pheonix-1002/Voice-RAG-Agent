@@ -1,0 +1,60 @@
+
+import os
+import torch
+import soundfile as sf
+from transformers import AutoModel
+
+
+class DhVaaniTTS:
+
+    def __init__(self):
+        self.model_id = "ARTPARK-IISc/DhVaani-0.5"
+
+        self.device = (
+            "cuda" if torch.cuda.is_available() else "cpu"
+        )
+
+        hf_token = os.getenv("HF_TOKEN")
+
+        if not hf_token:
+            raise ValueError(
+                "Please configure your HF_TOKEN environment variable."
+            )
+
+        print(f"Loading DhVaani on {self.device}...")
+
+        self.model = AutoModel.from_pretrained(
+            self.model_id,
+            token=hf_token,
+            trust_remote_code=True
+        ).to(self.device).eval()
+
+        print("DhVaani loaded successfully.")
+
+    def synthesize(
+        self,
+        text,
+        prompt_wav,
+        prompt_text,
+        output_path="output.wav"
+    ):
+
+        if not text.strip():
+            raise ValueError("Input text cannot be empty.")
+
+        if not os.path.exists(prompt_wav):
+            raise FileNotFoundError(prompt_wav)
+
+        audio = self.model.synthesize(
+            text=text,
+            prompt_wav=prompt_wav,
+            prompt_text=prompt_text
+        )
+
+        sf.write(
+            output_path,
+            audio,
+            self.model.sampling_rate
+        )
+
+        return output_path
