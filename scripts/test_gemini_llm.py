@@ -1,4 +1,3 @@
-cat > scripts/test_gemini_llm.py <<'EOF'
 from __future__ import annotations
 
 from generation.llm import generate_answer
@@ -18,4 +17,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-EOF
