@@ -31,6 +31,28 @@ def ensure_collection() -> None:
         )
 
 
+def document_exists(file_hash: str) -> bool:
+    """Check whether a PDF with this content hash is indexed."""
+
+    ensure_collection()
+
+    result, _ = get_qdrant_client().scroll(
+        collection_name=settings.collection_name,
+        scroll_filter=models.Filter(
+            must=[
+                models.FieldCondition(
+                    key="file_hash",
+                    match=models.MatchValue(value=file_hash),
+                )
+            ]
+        ),
+        limit=1,
+        with_payload=False,
+    )
+
+    return len(result) > 0
+
+
 def upsert_chunks(
     chunks: list[dict],
     vectors: list[list[float]],
@@ -51,6 +73,7 @@ def upsert_chunks(
                     "text": chunk["text"],
                     "source": chunk["source"],
                     "page": int(chunk["page"]),
+                    "file_hash": chunk.get("file_hash", ""),
                 },
             )
         )

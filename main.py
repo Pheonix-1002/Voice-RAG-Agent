@@ -1,15 +1,15 @@
 
 from __future__ import annotations
-
 from pathlib import Path
 
+import hashlib
 import streamlit as st
 
 from config import settings
 from generation.rag_pipeline import answer_question
 from ingestion.pdf_loader import extract_pdf_pages
 from retrieval.indexer import index_documents
-from retrieval.vector_store import delete_document
+from retrieval.vector_store import delete_document, document_exists
 from voice.gemini_tts import generate_speech
 from voice.stt import transcribe_audio
 
@@ -81,40 +81,56 @@ with st.sidebar:
             upload_dir = Path("data/uploads")
             upload_dir.mkdir(parents=True, exist_ok=True)
 
+           
             try:
 
                 with st.spinner("Processing PDF documents..."):
 
+                    duplicate_files = []
+                    new_files = []
+                    all_chunks = []
+
                     for uploaded in uploaded_pdfs:
 
                         safe_name = Path(uploaded.name).name
-                        saved_path = upload_dir / safe_name
+                        file_bytes = uploaded.getvalue()
 
-                        saved_path.write_bytes(uploaded.getvalue())
+                        # Calculate SHA-256 hash.
+                        file_hash = hashlib.sha256(file_bytes).hexdigest()
+
+                        # Skip already indexed documents.
+                        if document_exists(file_hash):
+                            duplicate_files.append(safe_name)
+                            continue
+
+                        saved_path = upload_dir / safe_name
+                        saved_path.write_bytes(file_bytes)
 
                         pages = extract_pdf_pages(saved_path)
 
-                        all_chunks.extend(
+                        file_chunks = [
                             {
                                 "text": page["text"],
                                 "source": safe_name,
                                 "page": page["page"],
+                                "file_hash": file_hash,
                             }
                             for page in pages
                             if page["text"].strip()
-                        )
+                        ]
 
+                        if file_chunks:
+                            all_chunks.extend(file_chunks)
+                            new_files.append(safe_name)
+
+                    # Index only new documents.
                     if all_chunks:
 
                         count = index_documents(all_chunks)
 
                         st.session_state.indexed_files = list(
                             dict.fromkeys(
-                                st.session_state.indexed_files
-                                + [
-                                    Path(item.name).name
-                                    for item in uploaded_pdfs
-                                ]
+                                st.session_state.indexed_files + new_files
                             )
                         )
 
@@ -122,7 +138,15 @@ with st.sidebar:
                             f"Successfully indexed {count} chunks."
                         )
 
-                    else:
+                    # Display duplicate warnings.
+                    if duplicate_files:
+
+                        st.warning(
+                            "Already indexed. Skipped: "
+                            + ", ".join(duplicate_files)
+                        )
+
+                    if not all_chunks and not duplicate_files:
 
                         st.warning(
                             "No extractable text was found in the PDFs."
