@@ -7,7 +7,7 @@ from google.genai import types
 from config import require_gemini_key, settings
 
 
-def transcribe_audio_bytes(
+def transcribe_audio(
     audio_bytes: bytes,
     mime_type: str = "audio/wav",
 ) -> str:
